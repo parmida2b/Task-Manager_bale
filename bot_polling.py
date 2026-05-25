@@ -2,10 +2,12 @@
 import asyncio
 import httpx
 import os
+import datetime 
 from app.database import (
     init_db, add_task, get_tasks_for_date, 
     get_task_by_subject, update_task_after_review, deactivate_task,
-    delete_task_by_subject, get_all_active_tasks, get_all_finished_tasks
+    delete_task_by_subject, get_all_active_tasks, get_all_finished_tasks,
+    reschedule_task_date, get_overdue_tasks
 )
 from app.models import today_jdate_str, next_review_date, add_days_jdate_str
 from app.config import settings
@@ -190,10 +192,67 @@ async def handle_update(update):
         # Fallback for unknown messages
         await send_message(chat_id, "لطفاً از دکمه‌های منو استفاده کنید:", reply_markup=MAIN_MENU)
 
+async def auto_reschedule_overdue():
+    """Identifies overdue tasks and moves them to tomorrow on startup."""
+    today = today_jdate_str()
+    tomorrow = add_days_jdate_str(today, 1)
+    
+    # Fetch tasks that were missed
+    overdue_tasks = await get_overdue_tasks(today)
+    
+    if overdue_tasks:
+        print(f"🔄 Found {len(overdue_tasks)} overdue tasks. Rescheduling...")
+        for task_id, subject, stage in overdue_tasks:
+            await reschedule_task_date(task_id, tomorrow)
+        
+        # Notify the user about the changes
+        chat_id = settings.BALE_CHAT_ID
+        notification = (
+            f"🔄 *Auto-Reschedule Alert*\n\n"
+            f"تعداد *{len(overdue_tasks)}* مبحث از زمان مرورشان گذشته بود.\n"
+            f"همه موارد به فردا (*{tomorrow}*) منتقل شدند تا از برنامه عقب نمانید. 🚀"
+        )
+        await send_message(chat_id, notification)
+    else:
+        print("✅ No overdue tasks found.")
+
+async def daily_reminder_task():
+    """Background task that sends a notification at 08:00 AM if tasks are due."""
+    print("⏰ Background Reminder task initialized...")
+    while True:
+        now = datetime.datetime.now()
+
+        if now.hour == 8 and now.minute == 0:
+            today = today_jdate_str()
+            chat_id = settings.BALE_CHAT_ID
+
+            tasks = await get_tasks_for_date(today, str(chat_id))
+
+            if tasks:
+                await send_message(
+                    chat_id,
+                    f"☀️ صبح بخیر!\n\n"
+                    f"امروز ({today})، {len(tasks)} مبحث برای مرور داری ✅"
+                )
+
+            await asyncio.sleep(61)
+
+        await asyncio.sleep(30)
+
+
 async def main():
+    """Initializes DB and runs everything."""
     await init_db()
+    
+    # 1. Run Auto-Reschedule on startup
+    await auto_reschedule_overdue()
+    
     offset = 0
-    print("🚀 Bot is running with /start support...")
+    # 2. Start the background reminder
+    asyncio.create_task(daily_reminder_task())
+    
+    print("🚀 Bot is live and system is synced...")
+    
     async with httpx.AsyncClient() as client:
         while True:
             try:
@@ -204,7 +263,8 @@ async def main():
                     for update in data.get("result", []):
                         await handle_update(update)
                         offset = update["update_id"] + 1
-            except:
+            except Exception as e:
+                print(f"Polling Error: {e}")
                 await asyncio.sleep(5)
 
 if __name__ == "__main__":
