@@ -93,3 +93,30 @@ async def get_task_by_subject(subject: str, user_id: str):
         )
         row = await cursor.fetchone()
     return row
+
+async def delete_task_by_subject(subject: str, user_id: str):
+    """Deletes a task completely from the database."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "DELETE FROM tasks WHERE subject = ? AND user_id = ?",
+            (subject, user_id)
+        )
+        await db.commit()
+
+async def get_all_active_tasks(user_id: str):
+    """Returns all tasks that are still in the review cycle."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT subject, next_review, stage FROM tasks WHERE user_id = ? AND is_active = 1",
+            (user_id,)
+        ) as cursor:
+            return await cursor.fetchall()
+
+async def get_all_finished_tasks(user_id: str):
+    """Returns all tasks that have completed the 90-day cycle."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT subject, last_review_status FROM tasks WHERE user_id = ? AND is_active = 0 AND last_review_status = 'finished'",
+            (user_id,)
+        ) as cursor:
+            return await cursor.fetchall()
