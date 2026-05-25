@@ -7,7 +7,6 @@ DB_PATH = "tasks.db"
 
 async def init_db():
     async with aiosqlite.connect(DB_PATH) as db:
-        # Table for tasks with priority
         await db.execute("""
             CREATE TABLE IF NOT EXISTS tasks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -15,20 +14,18 @@ async def init_db():
                 user_id TEXT NOT NULL,
                 next_review TEXT NOT NULL, 
                 stage INTEGER DEFAULT 0,
-                priority INTEGER DEFAULT 2, -- 1: High, 2: Medium, 3: Low
+                priority INTEGER DEFAULT 2,
                 is_active INTEGER DEFAULT 1,
                 last_review_status TEXT
             )
         """)
-        # Table for history log
         await db.execute("""
             CREATE TABLE IF NOT EXISTS history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 task_id INTEGER,
                 subject TEXT,
                 action_date TEXT,
-                status TEXT,
-                FOREIGN KEY(task_id) REFERENCES tasks(id)
+                status TEXT
             )
         """)
         await db.commit()
@@ -42,7 +39,6 @@ async def add_task(subject: str, user_id: str, next_review: str, priority: int =
         await db.commit()
 
 async def get_tasks_for_date(date_str: str, user_id: str):
-    """Fetches tasks sorted by Priority (1 is highest)"""
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute(
             "SELECT id, subject, stage, priority FROM tasks WHERE next_review <= ? AND user_id = ? AND is_active = 1 ORDER BY priority ASC",
@@ -50,8 +46,23 @@ async def get_tasks_for_date(date_str: str, user_id: str):
         ) as cursor:
             return await cursor.fetchall()
 
+async def get_task_by_subject(subject: str, user_id: str):
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT id, subject, stage, next_review FROM tasks WHERE subject = ? AND user_id = ? AND is_active = 1",
+            (subject, user_id)
+        ) as cursor:
+            return await cursor.fetchone()
+
+async def update_task_after_review(task_id: int, next_review: str, stage: int, status: str):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE tasks SET next_review = ?, stage = ?, last_review_status = ? WHERE id = ?",
+            (next_review, stage, status, task_id)
+        )
+        await db.commit()
+
 async def log_history(task_id: int, subject: str, status: str):
-    """Logs every review action with a timestamp."""
     async with aiosqlite.connect(DB_PATH) as db:
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         await db.execute(
@@ -60,4 +71,28 @@ async def log_history(task_id: int, subject: str, status: str):
         )
         await db.commit()
 
-# ... (Keep other functions like delete_task_by_subject, get_all_active_tasks from previous version)
+async def deactivate_task(task_id: int, status: str):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE tasks SET is_active = 0, last_review_status = ? WHERE id = ?", (status, task_id))
+        await db.commit()
+
+async def delete_task_by_subject(subject: str, user_id: str):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM tasks WHERE subject = ? AND user_id = ?", (subject, user_id))
+        await db.commit()
+
+async def get_all_active_tasks(user_id: str):
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT subject, next_review, stage, priority FROM tasks WHERE user_id = ? AND is_active = 1 ORDER BY priority ASC",
+            (user_id,)
+        ) as cursor:
+            return await cursor.fetchall()
+
+async def get_all_finished_tasks(user_id: str):
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT subject, last_review_status FROM tasks WHERE user_id = ? AND is_active = 0 AND last_review_status = 'finished'",
+            (user_id,)
+        ) as cursor:
+            return await cursor.fetchall()
