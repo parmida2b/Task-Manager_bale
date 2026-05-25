@@ -96,3 +96,21 @@ async def get_all_finished_tasks(user_id: str):
             (user_id,)
         ) as cursor:
             return await cursor.fetchall()
+
+async def get_overdue_tasks(today_str):
+    """Finds all active tasks where the review date is before today."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT id, subject, current_stage FROM tasks WHERE next_review < ? AND is_active = 1",
+            (today_str,)
+        ) as cursor:
+            return await cursor.fetchall()
+
+async def reschedule_task_date(task_id, new_date):
+    """Updates only the date of a task (keeping its stage)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE tasks SET next_review = ? WHERE id = ?",
+            (new_date, task_id)
+        )
+        await db.commit()
