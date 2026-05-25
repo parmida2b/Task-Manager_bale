@@ -20,10 +20,10 @@ user_states = {}
 # Main Menu Keyboard (displayed at the bottom)
 MAIN_MENU = {
     "keyboard": [
-        [{"text": "📅 لیست امروز"}, {"text": "➕ ثبت مبحث جدید"}],
-        [{"text": "📚 لیست کلی"}, {"text": "⏰ تعویق سریع"}],
-        [{"text": "🗑 حذف مبحث"}, {"text": "🎓 لیست اتمام یافته"}],
-        [{"text": "📦 بکاپ"}]
+        [{"text": "📅 لیست امروز"}, {"text": "📅 لیست فردا"}], 
+        [{"text": "➕ ثبت مبحث جدید"}, {"text": "⏰ تعویق سریع"}],
+        [{"text": "📚 لیست کلی"}, {"text": "🎓 لیست اتمام یافته"}],
+        [{"text": "🗑 حذف مبحث"}, {"text": "📦 بکاپ"}]
     ],
     "resize_keyboard": True
 }
@@ -42,9 +42,9 @@ async def send_message(chat_id, text, reply_markup=None):
 def create_priority_keyboard(subject):
     return {
         "inline_keyboard": [[
-            {"text": "🟢 الویت ۱", "callback_data": f"setprio:1:{subject}"},
+            {"text": "🔴 الویت ۱", "callback_data": f"setprio:1:{subject}"},
             {"text": "🟡 الویت ۲", "callback_data": f"setprio:2:{subject}"},
-            {"text": "🔴 الویت ۳", "callback_data": f"setprio:3:{subject}"}
+            {"text": "🟢 الویت ۳", "callback_data": f"setprio:3:{subject}"}
         ]]
     }
 
@@ -154,6 +154,20 @@ async def handle_update(update):
                 icon = "🔴" if prio == 1 else "🟡" if prio == 2 else "🟢"
                 await send_message(chat_id, f"{icon} *{sub}* (مرحله {stg})", 
                                    reply_markup=create_action_keyboard(sub))
+                
+    elif text == "📅 لیست فردا":
+        tomorrow = add_days_jdate_str(today_jdate_str(), 1)
+        tasks = await get_tasks_for_date(tomorrow, chat_id)
+        
+        if not tasks:
+            await send_message(chat_id, f"برنامه‌ای برای فردا ({tomorrow}) ندارید. استراحت کنید! 😎")
+        else:
+            msg = f"📅 *لیست مرور فردا ({tomorrow}):*\n"
+            for _, sub, stg, prio in tasks:
+                icon = "🔴" if prio == 1 else "🟡" if prio == 2 else "🟢"
+                msg += f"\n{icon} {sub} (مرحله {stg})"
+            
+            await send_message(chat_id, msg)
 
     elif text == "⏰ تعویق سریع":
         tasks = await get_tasks_for_date(today_jdate_str(), chat_id)
