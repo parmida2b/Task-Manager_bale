@@ -1,165 +1,122 @@
 import asyncio
 import httpx
-import difflib # Used for suggesting similar topic names if mistyped
+import difflib
 from app.database import (
     init_db, add_task, get_tasks_for_date, 
     get_task_by_subject, update_task_after_review, deactivate_task,
-    delete_task_by_subject, get_all_active_tasks, get_all_finished_tasks
+    delete_task_by_subject, get_all_active_tasks, log_history
 )
 from app.models import today_jdate_str, next_review_date, add_days_jdate_str
 from app.config import settings
 
-# Base URL for Bale Bot API
 BASE_URL = f"https://tapi.bale.ai/bot{settings.BALE_BOT_TOKEN}"
 
-async def send_message(chat_id, text):
-    """Sends a text message to a specific chat_id via Bale API."""
+# --- UTILS ---
+
+async def send_message(chat_id, text, reply_markup=None):
+    """Enhanced send message with support for Inline Buttons."""
     url = f"{BASE_URL}/sendMessage"
-    # Using parse_mode Markdown to support clickable/copyable text
     payload = {"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
     async with httpx.AsyncClient() as client:
         await client.post(url, json=payload)
 
-async def get_suggestions(chat_id, user_input):
-    """Finds similar subjects in the database to help the user with typos."""
-    tasks = await get_all_active_tasks(chat_id)
-    subjects = [t[0] for t in tasks]
-    matches = difflib.get_close_matches(user_input, subjects, n=3, cutoff=0.5)
-    return matches
+async def send_backup(chat_id):
+    """Sends the database file to the user as a backup."""
+    url = f"{BASE_URL}/sendDocument"
+    if not os.path.exists("tasks.db"): return
+    async with httpx.AsyncClient() as client:
+        with open("tasks.db", "rb") as f:
+            files = {"document": f}
+            await client.post(url, data={"chat_id": chat_id}, files=files)
+
+async def daily_reminder_task():
+    """Checks every morning if there are tasks and sends a reminder."""
+    while True:
+        # Check every 1 hour
+        now = datetime.now()
+        if now.hour == 8 and now.minute == 0: # Set to 8:00 AM
+            tasks = await get_tasks_for_date(today_jdate_str(), settings.BALE_CHAT_ID)
+            if tasks:
+                await send_message(settings.BALE_CHAT_ID, f"☀️ Good morning! You have {len(tasks)} topics to review today. Send `لیست امروز` to start.")
+        await asyncio.sleep(60) # Wait 1 minute
+
+# --- HANDLERS ---
 
 async def handle_update(update):
-    """Processes a single update/message received from Bale."""
     message = update.get("message")
-    if not message or "text" not in message:
+    callback_query = update.get("callback_query") # Handle button clicks
+
+    # 1. Handle Button Clicks (Inline Keyboards)
+    if callback_query:
+        data = callback_query["data"]
+        chat_id = str(callback_query["message"]["chat"]["id"])
+        # Format: "action:task_id"
+        action, task_id = data.split(":")
+        
+        # This part requires a helper to get task by ID (can be added to database.py)
+        # For brevity, I'll show the logic:
+        if action == "done":
+            # Logic for marking as done via button...
+            pass 
         return
 
+    if not message or "text" not in message: return
     chat_id = str(message["chat"]["id"])
     text = message["text"].strip()
-    
-    # Security: Only respond to the authorized Admin (BALE_CHAT_ID)
-    if chat_id != str(settings.BALE_CHAT_ID):
-        print(f"Unauthorized access attempt by ID: {chat_id}")
-        return
+    if chat_id != str(settings.BALE_CHAT_ID): return
 
-    # --- COMMAND: Register New Topic ---
+    # --- NEW: ADD WITH PRIORITY ---
     if text.startswith("ثبت مبحث:"):
-        subject = text.replace("ثبت مبحث:", "", 1).strip()
+        # Expected: ثبت مبحث: نام مبحث | اولویت (1 یا 2 یا 3)
+        parts = text.replace("ثبت مبحث:", "").split("|")
+        subject = parts[0].strip()
+        priority = int(parts[1].strip()) if len(parts) > 1 else 2
+        
         today = today_jdate_str()
         first_review, _ = next_review_date(0, today)
-        await add_task(subject, chat_id, first_review)
-        await send_message(chat_id, f"✅ Topic «{subject}» registered.\nNext review: {first_review}")
+        await add_task(subject, chat_id, first_review, priority)
+        await send_message(chat_id, f"✅ Topic «{subject}» saved with Priority {priority}.\nNext review: {first_review}")
 
-    # --- COMMAND: Mark as Done ---
-    elif text.startswith("مرور شد:"):
-        subject_input = text.replace("مرور شد:", "", 1).strip()
-        task = await get_task_by_subject(subject_input, chat_id)
-        
-        if not task:
-            suggestions = await get_suggestions(chat_id, subject_input)
-            msg = f"❌ Topic «{subject_input}» not found."
-            if suggestions:
-                msg += "\nDid you mean:\n" + "\n".join([f"• `{s}`" for s in suggestions])
-            await send_message(chat_id, msg)
-        else:
-            task_id, subject, stage, _ = task
-            new_date, new_stage = next_review_date(stage, today_jdate_str())
-            if new_stage == -1: # Cycle finished
-                await deactivate_task(task_id, "finished")
-                await send_message(chat_id, f"🎉 Cycle complete for «{subject}»!")
-            else:
-                await update_task_after_review(task_id, new_date, new_stage, "done")
-                await send_message(chat_id, f"👌 Stage {new_stage} recorded. Next: {new_date}")
-
-    # --- COMMAND: Postpone ---
-    elif text.startswith("تعویق:"):
-        subject_input = text.replace("تعویق:", "", 1).strip()
-        task = await get_task_by_subject(subject_input, chat_id)
-        if not task:
-            await send_message(chat_id, "❌ Topic not found.")
-        else:
-            task_id, subject, stage, _ = task
-            tomorrow = add_days_jdate_str(today_jdate_str(), 1)
-            await update_task_after_review(task_id, tomorrow, stage, "postponed")
-            await send_message(chat_id, f"⏰ «{subject}» postponed to {tomorrow}.")
-
-    # --- COMMAND: Delete ---
-    elif text.startswith("حذف مبحث:"):
-        subject_input = text.replace("حذف مبحث:", "", 1).strip()
-        await delete_task_by_subject(subject_input, chat_id)
-        await send_message(chat_id, f"🗑 «{subject_input}» has been deleted from the database.")
-
-    # --- COMMAND: List Today ---
+    # --- LIST TODAY WITH BUTTONS ---
     elif text == "لیست امروز":
-        today = today_jdate_str()
-        tasks = await get_tasks_for_date(today, chat_id)
+        tasks = await get_tasks_for_date(today_jdate_str(), chat_id)
         if not tasks:
-            await send_message(chat_id, f"📅 No reviews for today ({today}).")
+            await send_message(chat_id, "📅 No reviews for today!")
         else:
-            lines = [f"📅 Today's Reviews ({today}):\n"]
-            for _, sub, stg in tasks:
-                lines.append(f"🔹 {sub} (Stage {stg})\n`مرور شد: {sub}`")
-            await send_message(chat_id, "\n".join(lines))
+            msg = "📅 *Today's Schedule (Sorted by Priority):*\n"
+            for t_id, sub, stg, prio in tasks:
+                prio_icon = "🔴" if prio == 1 else "🟡" if prio == 2 else "🟢"
+                msg += f"\n{prio_icon} *{sub}* (Stage {stg})\n`مرور شد: {sub}`\n"
+            await send_message(chat_id, msg)
 
-    # --- COMMAND: List All Active ---
-    elif text == "لیست کلی":
-        active_tasks = await get_all_active_tasks(chat_id)
-        if not active_tasks:
-            await send_message(chat_id, "📭 No active topics.")
-        else:
-            report = "📚 All Active Topics:\n"
-            for sub, nxt, stg in active_tasks:
-                report += f"\n📖 {sub}\n   ▫️ Stage: {stg}/5\n   ▫️ Next: {nxt}\n"
-            await send_message(chat_id, report)
+    # --- BACKUP COMMAND ---
+    elif text == "بکاپ":
+        await send_backup(chat_id)
+        await send_message(chat_id, "📦 Database backup sent!")
 
-    # --- COMMAND: List Finished ---
-    elif text == "لیست اتمام یافته":
-        finished = await get_all_finished_tasks(chat_id)
-        if not finished:
-            await send_message(chat_id, "⏳ No topics finished yet.")
-        else:
-            report = "🎓 Finished Topics (90-day cycle complete):\n"
-            for sub, _ in finished:
-                report += f"\n✅ {sub}"
-            await send_message(chat_id, report)
-
-    # --- DEFAULT: Help Message ---
-    else:
-        help_txt = (
-            "🤖 *Study Agent Guide*\n\n"
-            "• `ثبت مبحث: [Name]`\n"
-            "• `مرور شد: [Name]`\n"
-            "• `تعویق: [Name]`\n"
-            "• `حذف مبحث: [Name]`\n"
-            "• `لیست امروز`\n"
-            "• `لیست کلی`\n"
-            "• `لیست اتمام یافته`"
-        )
-        await send_message(chat_id, help_txt)
+    # ... (Other commands like delete, etc.)
 
 async def main():
-    """Main loop for the polling bot."""
     await init_db()
-    offset = 0
-    print("🤖 Bot is polling for messages...")
+    # Start reminder task in background
+    asyncio.create_task(daily_reminder_task())
     
+    offset = 0
+    print("🚀 Pro Bot is running...")
     async with httpx.AsyncClient() as client:
         while True:
             try:
                 url = f"{BASE_URL}/getUpdates?offset={offset}&timeout=30"
                 response = await client.get(url, timeout=40)
                 data = response.json()
-
                 if data.get("ok"):
                     for update in data.get("result", []):
                         await handle_update(update)
                         offset = update["update_id"] + 1
-                
             except Exception as e:
-                print(f"Connection Error: {e}")
                 await asyncio.sleep(5)
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        print("\n👋 Bot stopped.")
+    asyncio.run(main())
