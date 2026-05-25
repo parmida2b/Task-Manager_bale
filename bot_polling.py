@@ -1,9 +1,7 @@
 # bot_polling.py
 import asyncio
 import httpx
-import json
 import os
-from datetime import datetime
 from app.database import (
     init_db, add_task, get_tasks_for_date, 
     get_task_by_subject, update_task_after_review, deactivate_task,
@@ -14,29 +12,47 @@ from app.config import settings
 
 BASE_URL = f"https://tapi.bale.ai/bot{settings.BALE_BOT_TOKEN}"
 
-# Main Menu Keyboard (displayed at the bottom of the screen)
+# State storage: {chat_id: "waiting_for_subject_name"}
+user_states = {}
+
+# Main Menu Keyboard - Updated with Delete Option
 MAIN_MENU = {
     "keyboard": [
-        [{"text": "📅 لیست امروز"}, {"text": "📚 لیست کلی"}],
-        [{"text": "🎓 لیست اتمام یافته"}, {"text": "📦 بکاپ"}]
+        [{"text": "📅 لیست امروز"}, {"text": "➕ ثبت مبحث جدید"}],
+        [{"text": "📚 لیست کلی"}, {"text": "⏰ تعویق سریع"}],
+        [{"text": "🗑 حذف مبحث"}, {"text": "🎓 لیست اتمام یافته"}],
+        [{"text": "📦 بکاپ"}]
     ],
     "resize_keyboard": True
 }
 
 async def send_message(chat_id, text, reply_markup=None):
-    """Sends messages with Markdown and optional Keyboards."""
     url = f"{BASE_URL}/sendMessage"
     payload = {
         "chat_id": chat_id, 
         "text": text, 
         "parse_mode": "Markdown",
-        "reply_markup": reply_markup or MAIN_MENU # Default to main menu if nothing else provided
+        "reply_markup": reply_markup or MAIN_MENU
     }
     async with httpx.AsyncClient() as client:
         await client.post(url, json=payload)
 
-def create_inline_keyboard(subject):
-    """Inline buttons for each task in 'Today's List'."""
+def create_priority_keyboard(subject):
+    return {
+        "inline_keyboard": [[
+            {"text": "🔴 فوری", "callback_data": f"setprio:1:{subject}"},
+            {"text": "🟡 معمولی", "callback_data": f"setprio:2:{subject}"},
+            {"text": "🟢 کم‌اهمیت", "callback_data": f"setprio:3:{subject}"}
+        ]]
+    }
+
+def create_action_keyboard(subject, mode="standard"):
+    """Creates inline buttons based on context."""
+    if mode == "only_delay":
+        return {"inline_keyboard": [[{"text": "⏰ تعویق به فردا", "callback_data": f"delay:{subject}"}]]}
+    if mode == "only_delete":
+        return {"inline_keyboard": [[{"text": "🗑 تایید حذف", "callback_data": f"delete:{subject}"}]]}
+    
     return {
         "inline_keyboard": [[
             {"text": "✅ مرور شد", "callback_data": f"done:{subject}"},
@@ -46,10 +62,17 @@ def create_inline_keyboard(subject):
     }
 
 async def handle_callback_query(callback_query):
-    """Handles clicks on 'Done', 'Postpone', and 'Delete' buttons."""
     chat_id = str(callback_query["message"]["chat"]["id"])
     data = callback_query["data"]
     
+    if data.startswith("setprio:"):
+        _, prio, subject = data.split(":", 2)
+        today = today_jdate_str()
+        first_review, _ = next_review_date(0, today)
+        await add_task(subject, chat_id, first_review, int(prio))
+        await send_message(chat_id, f"✅ مبحث *{subject}* با موفقیت ثبت شد.")
+        return
+
     if ":" not in data: return
     action, subject = data.split(":", 1)
     
@@ -60,12 +83,10 @@ async def handle_callback_query(callback_query):
             new_date, new_stage = next_review_date(stage, today_jdate_str())
             if new_stage == -1:
                 await deactivate_task(t_id, "finished")
-                await log_history(t_id, sub, "finished")
-                await send_message(chat_id, f"🎉 مبحث *{sub}* با موفقیت به پایان رسید!")
+                await send_message(chat_id, f"🎉 مبحث *{sub}* تمام مراحل مرور را طی کرد و به اتمام رسید!")
             else:
                 await update_task_after_review(t_id, new_date, new_stage, "done")
-                await log_history(t_id, sub, f"stage_{new_stage}")
-                await send_message(chat_id, f"✅ مرحله {new_stage} ثبت شد.\n📅 مرور بعدی: {new_date}")
+                await send_message(chat_id, f"✅ مرحله {new_stage} برای *{sub}* ثبت شد.\n📅 مرور بعدی: {new_date}")
         
     elif action == "delay":
         task = await get_task_by_subject(subject, chat_id)
@@ -77,10 +98,9 @@ async def handle_callback_query(callback_query):
 
     elif action == "delete":
         await delete_task_by_subject(subject, chat_id)
-        await send_message(chat_id, f"🗑 مبحث *{subject}* حذف شد.")
+        await send_message(chat_id, f"🗑 مبحث *{subject}* از لیست حذف شد.")
 
 async def handle_update(update):
-    """Processes text commands and button interactions."""
     if "callback_query" in update:
         await handle_callback_query(update["callback_query"])
         return
@@ -92,69 +112,76 @@ async def handle_update(update):
     text = message["text"].strip()
     if chat_id != str(settings.BALE_CHAT_ID): return
 
-    if text == "📅 لیست امروز" or text == "لیست امروز":
+    if user_states.get(chat_id) == "waiting_for_subject_name":
+        user_states[chat_id] = None
+        await send_message(chat_id, f"اولویت مبحث *{text}* را انتخاب کنید:", 
+                           reply_markup=create_priority_keyboard(text))
+        return
+
+    # Menu Handlers
+    if text == "➕ ثبت مبحث جدید":
+        user_states[chat_id] = "waiting_for_subject_name"
+        await send_message(chat_id, "لطفاً نام مبحث را وارد کنید:")
+
+    elif text == "🗑 حذف مبحث":
+        active = await get_all_active_tasks(chat_id)
+        if not active:
+            await send_message(chat_id, "مبحث فعالی برای حذف وجود ندارد.")
+        else:
+            await send_message(chat_id, "کدام مبحث را می‌خواهید حذف کنید؟")
+            for sub, nxt, stg, _ in active:
+                await send_message(chat_id, f"📍 {sub} (مرحله {stg})", 
+                                   reply_markup=create_action_keyboard(sub, mode="only_delete"))
+
+    elif text == "⏰ تعویق سریع":
         tasks = await get_tasks_for_date(today_jdate_str(), chat_id)
         if not tasks:
-            await send_message(chat_id, "📅 برای امروز مبحثی جهت مرور ندارید.")
+            await send_message(chat_id, "امروز تسکی برای تعویق وجود ندارد.")
         else:
-            await send_message(chat_id, f"📅 *لیست مرور امروز ({today_jdate_str()}):*")
+            for _, sub, stg, _ in tasks:
+                await send_message(chat_id, f"📌 {sub}", 
+                                   reply_markup=create_action_keyboard(sub, mode="only_delay"))
+
+    elif text == "📅 لیست امروز":
+        tasks = await get_tasks_for_date(today_jdate_str(), chat_id)
+        if not tasks:
+            await send_message(chat_id, "📅 برنامه‌ای برای امروز ندارید.")
+        else:
             for _, sub, stg, prio in tasks:
                 icon = "🔴" if prio == 1 else "🟡" if prio == 2 else "🟢"
-                btn = create_inline_keyboard(sub)
-                await send_message(chat_id, f"{icon} *{sub}* (مرحله {stg})", reply_markup=btn)
+                await send_message(chat_id, f"{icon} *{sub}* (مرحله {stg})", 
+                                   reply_markup=create_action_keyboard(sub))
 
-    elif text.startswith("ثبت مبحث:"):
-        content = text.replace("ثبت مبحث:", "").strip()
-        parts = content.split("|")
-        subject = parts[0].strip()
-        priority = int(parts[1].strip()) if len(parts) > 1 and parts[1].strip().isdigit() else 2
-        
-        today = today_jdate_str()
-        first_review, _ = next_review_date(0, today)
-        await add_task(subject, chat_id, first_review, priority)
-        await send_message(chat_id, f"✅ مبحث *{subject}* ثبت شد.\n📅 اولین مرور: {first_review}")
-
-    elif text == "📚 لیست کلی" or text == "لیست کلی":
+    elif text == "📚 لیست کلی":
         active = await get_all_active_tasks(chat_id)
-        if not active: await send_message(chat_id, "📭 لیست شما فعلاً خالی است.")
+        if not active: await send_message(chat_id, "لیست خالی است.")
         else:
-            msg = "📚 *تمام مباحث فعال:*\n"
+            msg = "📚 *مباحث در حال جریان:*\n"
             for sub, nxt, stg, prio in active:
                 icon = "🔴" if prio == 1 else "🟡" if prio == 2 else "🟢"
                 msg += f"\n{icon} {sub} | مرحله: {stg} | بعدی: {nxt}"
             await send_message(chat_id, msg)
 
-    elif text == "🎓 لیست اتمام یافته" or text == "لیست اتمام یافته":
+    elif text == "🎓 لیست اتمام یافته":
         finished = await get_all_finished_tasks(chat_id)
-        if not finished: await send_message(chat_id, "⏳ هنوز مبحثی را به اتمام نرسانده‌اید.")
+        if not finished: await send_message(chat_id, "هنوز مبحثی تمام نشده است.")
         else:
             msg = "🎓 *مباحث اتمام یافته:*\n" + "\n".join([f"✅ {s[0]}" for s in finished])
             await send_message(chat_id, msg)
 
-    elif text == "📦 بکاپ" or text == "بکاپ":
+    elif text == "📦 بکاپ":
         if os.path.exists("tasks.db"):
             url = f"{BASE_URL}/sendDocument"
             async with httpx.AsyncClient() as client:
                 with open("tasks.db", "rb") as f:
                     await client.post(url, data={"chat_id": chat_id}, files={"document": f})
-            await send_message(chat_id, "📦 فایل دیتابیس با موفقیت ارسال شد.")
-
     else:
-        # Improved Persian Help Message to avoid layout issues in Bale
-        help_text = (
-            "🤖 *راهنمای مدیریت تسک‌ها*\n\n"
-            "🔹 *ثبت مبحث جدید:*\n"
-            "`ثبت مبحث: نام | اولویت`\n"
-            "_(اولویت ۱: مهم، ۲: معمولی، ۳: کم‌اهمیت)_\n\n"
-            "🔹 *سایر دستورات:*\n"
-            "از دکمه‌های زیر برای دسترسی سریع استفاده کنید."
-        )
-        await send_message(chat_id, help_text, reply_markup=MAIN_MENU)
+        await send_message(chat_id, "🤖 منو فعال شد. یک گزینه را انتخاب کنید:", reply_markup=MAIN_MENU)
 
 async def main():
     await init_db()
     offset = 0
-    print("🚀 Agent is online with Menu & Buttons...")
+    print("🚀 Agent is online (Delete mode added)...")
     async with httpx.AsyncClient() as client:
         while True:
             try:
