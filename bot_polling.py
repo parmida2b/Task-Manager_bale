@@ -40,9 +40,9 @@ async def send_message(chat_id, text, reply_markup=None):
 def create_priority_keyboard(subject):
     return {
         "inline_keyboard": [[
-            {"text": "🔴 فوری", "callback_data": f"setprio:1:{subject}"},
-            {"text": "🟡 معمولی", "callback_data": f"setprio:2:{subject}"},
-            {"text": "🟢 کم‌اهمیت", "callback_data": f"setprio:3:{subject}"}
+            {"text": "🟢 الویت ۱", "callback_data": f"setprio:1:{subject}"},
+            {"text": "🟡 الویت ۲", "callback_data": f"setprio:2:{subject}"},
+            {"text": "🔴 الویت ۳", "callback_data": f"setprio:3:{subject}"}
         ]]
     }
 
@@ -113,7 +113,7 @@ async def handle_update(update):
     # Check for Start Command
     if text == "/start":
         welcome_msg = (
-            "👋 سلام! به دستیار هوشمند مرور (متد لایتنر) خوش آمدید.\n\n"
+            "👋 سلام! به دستیار هوشمند مرور خوش آمدید.\n\n"
             "از دکمه‌های زیر برای مدیریت مباحث خود استفاده کنید."
         )
         await send_message(chat_id, welcome_msg, reply_markup=MAIN_MENU)
