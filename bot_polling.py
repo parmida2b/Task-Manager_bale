@@ -7,7 +7,8 @@ from app.database import (
     init_db, add_task, get_tasks_for_date, 
     get_task_by_subject, update_task_after_review, deactivate_task,
     delete_task_by_subject, get_all_active_tasks, get_all_finished_tasks,
-    reschedule_task_date, get_overdue_tasks
+    reschedule_task_date, get_overdue_tasks,
+    update_score, update_streak, get_user_stats
 )
 from app.models import today_jdate_str, next_review_date, add_days_jdate_str
 from app.config import settings
@@ -89,17 +90,28 @@ async def handle_callback_query(callback_query):
     
     # 2. Handle 'Done' Action (Progress Leitner Stage)
     if action == "done":
-        task = await get_task_by_subject(subject, chat_id)
-        if task:
-            t_id, sub, stage, _ = task
-            new_date, new_stage = next_review_date(stage, today_jdate_str())
-            if new_stage == -1:
-                await deactivate_task(t_id, "finished")
-                await send_message(chat_id, f"🎉 تبریک! مبحث *{sub}* به طور کامل مرور شد.")
-            else:
-                await update_task_after_review(t_id, new_date, new_stage, "done")
-                await send_message(chat_id, f"✅ مرحله {new_stage} ثبت شد.\n📅 مرور بعدی: {new_date}")
-        
+            task = await get_task_by_subject(subject, chat_id)
+            if task:
+                t_id, sub, stage, _ = task
+                today = today_jdate_str()
+                new_date, new_stage = next_review_date(stage, today)
+                
+                # score
+                await update_score(chat_id, 10) # 10 is the score for each review
+                
+                if new_stage == -1:
+                    await deactivate_task(t_id, "finished")
+                    await send_message(chat_id, f"🎉 *{sub}* تمام شد! (+10 امتیاز)")
+                else:
+                    await update_task_after_review(t_id, new_date, new_stage, "done")
+                    await send_message(chat_id, f"✅ مرحله {new_stage} ثبت شد. (+10 امتیاز)")
+                
+                # بررسی اینکه آیا تمام کارهای امروز تمام شده؟
+                remaining_tasks = await get_tasks_for_date(today, chat_id)
+                if not remaining_tasks:
+                    new_streak = await update_streak(chat_id, today)
+                    await send_message(chat_id, f"🔥 فوق‌العاده است! تمام مرورهای امروز رو انجام دادی.\nزنجیره فعلی شما: *{new_streak} روز*")
+            
     # 3. Handle 'Delay' Action (Move to Tomorrow)
     elif action == "delay":
         task = await get_task_by_subject(subject, chat_id)
@@ -127,12 +139,16 @@ async def handle_update(update):
     
     # Check for Start Command
     if text == "/start":
+        score, streak, _ = await get_user_stats(chat_id)
         welcome_msg = (
-            "👋 سلام! به دستیار هوشمند مرور خوش آمدید.\n\n"
-            "از دکمه‌های زیر برای مدیریت مباحث خود استفاده کنید."
+            f"سلام! به دستیار لایتنر خوش آمدی.\n\n"
+            f"🏆 امتیاز کل: *{score}*\n"
+            f"🔥 زنجیره (Streak): *{streak} روز*\n\n"
+            "از منوی زیر برای مدیریت مباحث استفاده کن:"
         )
         await send_message(chat_id, welcome_msg, reply_markup=MAIN_MENU)
         return
+
 
     if chat_id != str(settings.BALE_CHAT_ID): return
 
@@ -166,7 +182,6 @@ async def handle_update(update):
             await send_message(chat_id, "👇 لیست مباحث امروز شما:")
             for _, sub, stg, prio in tasks:
                 icon = "🔴" if prio == 1 else "🟡" if prio == 2 else "🟢"
-                # ارسال هر تسک در یک پیام جداگانه با دکمه‌های عملیاتی
                 await send_message(
                     chat_id, 
                     f"{icon} *{sub}*\nStage: {stg}", 
