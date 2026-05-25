@@ -47,6 +47,13 @@ def create_priority_keyboard(subject):
             {"text": "🟢 الویت ۳", "callback_data": f"setprio:3:{subject}"}
         ]]
     }
+def create_today_action_keyboard(subject):
+    return {
+        "inline_keyboard": [[
+            {"text": "✅ مرور شد", "callback_data": f"done:{subject}"},
+            {"text": "⏰ تعویق", "callback_data": f"delay:{subject}"}
+        ]]
+    }
 
 def create_action_keyboard(subject, mode="standard"):
     if mode == "only_delay":
@@ -62,10 +69,13 @@ def create_action_keyboard(subject, mode="standard"):
         ]]
     }
 
+
 async def handle_callback_query(callback_query):
+    """Processes all interactions with Inline Buttons."""
     chat_id = str(callback_query["message"]["chat"]["id"])
     data = callback_query["data"]
     
+    # 1. Handle Priority Selection (Adding Task)
     if data.startswith("setprio:"):
         _, prio, subject = data.split(":", 2)
         today = today_jdate_str()
@@ -77,6 +87,7 @@ async def handle_callback_query(callback_query):
     if ":" not in data: return
     action, subject = data.split(":", 1)
     
+    # 2. Handle 'Done' Action (Progress Leitner Stage)
     if action == "done":
         task = await get_task_by_subject(subject, chat_id)
         if task:
@@ -89,6 +100,7 @@ async def handle_callback_query(callback_query):
                 await update_task_after_review(t_id, new_date, new_stage, "done")
                 await send_message(chat_id, f"✅ مرحله {new_stage} ثبت شد.\n📅 مرور بعدی: {new_date}")
         
+    # 3. Handle 'Delay' Action (Move to Tomorrow)
     elif action == "delay":
         task = await get_task_by_subject(subject, chat_id)
         if task:
@@ -97,6 +109,7 @@ async def handle_callback_query(callback_query):
             await update_task_after_review(t_id, tomorrow, stage, "postponed")
             await send_message(chat_id, f"⏰ مبحث *{sub}* به فردا ({tomorrow}) موکول شد.")
 
+    # 4. Handle 'Delete' Action
     elif action == "delete":
         await delete_task_by_subject(subject, chat_id)
         await send_message(chat_id, f"🗑 مبحث *{subject}* حذف شد.")
@@ -148,12 +161,17 @@ async def handle_update(update):
     elif text == "📅 لیست امروز":
         tasks = await get_tasks_for_date(today_jdate_str(), chat_id)
         if not tasks:
-            await send_message(chat_id, "📅 برای امروز برنامه‌ای ندارید.")
+            await send_message(chat_id, "✅ برنامه‌ای برای امروز ندارید. عالیه!")
         else:
+            await send_message(chat_id, "👇 لیست مباحث امروز شما:")
             for _, sub, stg, prio in tasks:
                 icon = "🔴" if prio == 1 else "🟡" if prio == 2 else "🟢"
-                await send_message(chat_id, f"{icon} *{sub}* (مرحله {stg})", 
-                                   reply_markup=create_action_keyboard(sub))
+                # ارسال هر تسک در یک پیام جداگانه با دکمه‌های عملیاتی
+                await send_message(
+                    chat_id, 
+                    f"{icon} *{sub}*\nStage: {stg}", 
+                    reply_markup=create_today_action_keyboard(sub)
+                )
                 
     elif text == "📅 لیست فردا":
         tomorrow = add_days_jdate_str(today_jdate_str(), 1)
