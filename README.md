@@ -21,56 +21,34 @@ This project was developed during times of war and under severe internet restric
 
 ## ✨ Key Features
 
-
-
-
 - **Automated Leitner System:** Manages review schedules across multiple stages (Stage 1 to Completion).
-
-
-
-
 - **Gamification:** Integrated scoring system and daily "Streaks" to keep users motivated.
-
-
-
-
 - **Visual Analytics:** Generates 7-day activity progress charts using Matplotlib.
-
-
-
-
 - **Smart Reminders:** Automatically sends a daily task summary at 8:00 AM.
-
-
-
-
 - **Auto-Rescheduling:** Overdue tasks are automatically moved to the next day if missed.
-
-
-
-
 - **Flexibility:** Supports postponing tasks, priority management, and task deletion.
-
-
-
-
 - **Data Portability:** Command to receive a direct backup of the SQLite database within the chat.
 
+## 🐳 Docker Deployment (Recommended)
+
+To run the bot in an isolated environment without worrying about dependencies:
+
+### 1. Build and Run
+$ docker-compose up -d --build
+
+### 2. Management Commands
+- View Logs: docker logs -f leitner_bot
+- Stop Bot: docker-compose stop
+- Restart: docker-compose restart
+
+> Note: The database (tasks.db) is persisted outside the container using volumes, ensuring your data remains safe.
 
 
 
 ## 🛠 Prerequisites
 
 
-
-
 - Python 3.10+
-
-
-
-
-- Required Libraries: `httpx`, `aiosqlite`, `jdatetime`, `matplotlib`, `arabic-reshaper`, `python-bidi`
-
 
 
 
@@ -222,7 +200,12 @@ python bot_polling.py
 - `bot_utils.py`: Helper functions for Bale API communication (Message/Photo/Document).
 
 
+## 📸 Screenshots
 
+
+| Tomorrow List | Total List | Delete a Task |
+| :---: | :---: | :---: |
+| ![Bot Demo 1](screenshots/bot_demo/demo_7.png) | ![Bot Demo 2](screenshots/bot_demo/demo_9.png) | ![Bot Demo 3](screenshots/bot_demo/demo_8.png) |
 
 ## 🛡 License
 
