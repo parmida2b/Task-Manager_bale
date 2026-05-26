@@ -1,0 +1,14 @@
+version: '3.8'
+
+services:
+  bale-bot:
+    build: .
+    container_name: leitner_bot
+    restart: always
+    volumes:
+      - ./tasks.db:/app/tasks.db
+
+    environment:
+      - TZ=Asia/Tehran
+      - PYTHONUNBUFFERED=1
+
