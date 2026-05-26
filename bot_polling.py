@@ -3,15 +3,18 @@ import asyncio
 import httpx
 import os
 import datetime 
+import jdatetime
 from app.database import (
     init_db, add_task, get_tasks_for_date, 
     get_task_by_subject, update_task_after_review, deactivate_task,
     delete_task_by_subject, get_all_active_tasks, get_all_finished_tasks,
     reschedule_task_date, get_overdue_tasks,
-    update_score, update_streak, get_user_stats
+    update_score, update_streak, get_user_stats,
 )
 from app.models import today_jdate_str, next_review_date, add_days_jdate_str
 from app.config import settings
+from charts import send_progress_chart
+from bot_utils import send_message
 
 BASE_URL = f"https://tapi.bale.ai/bot{settings.BALE_BOT_TOKEN}"
 
@@ -24,21 +27,12 @@ MAIN_MENU = {
         [{"text": "📅 لیست امروز"}, {"text": "📅 لیست فردا"}], 
         [{"text": "➕ ثبت مبحث جدید"}, {"text": "⏰ تعویق سریع"}],
         [{"text": "📚 لیست کلی"}, {"text": "🎓 لیست اتمام یافته"}],
-        [{"text": "🗑 حذف مبحث"}, {"text": "📦 بکاپ"}]
+        [{"text": "🗑 حذف مبحث"},{"text": "📈 نمودار پیشرفت"}],
+        [{"text": "📦 بکاپ"}]
     ],
     "resize_keyboard": True
 }
 
-async def send_message(chat_id, text, reply_markup=None):
-    url = f"{BASE_URL}/sendMessage"
-    payload = {
-        "chat_id": chat_id, 
-        "text": text, 
-        "parse_mode": "Markdown",
-        "reply_markup": reply_markup or MAIN_MENU
-    }
-    async with httpx.AsyncClient() as client:
-        await client.post(url, json=payload)
 
 def create_priority_keyboard(subject):
     return {
@@ -48,6 +42,8 @@ def create_priority_keyboard(subject):
             {"text": "🟢 الویت ۳", "callback_data": f"setprio:3:{subject}"}
         ]]
     }
+
+        
 def create_today_action_keyboard(subject):
     return {
         "inline_keyboard": [[
@@ -95,7 +91,9 @@ async def handle_callback_query(callback_query):
                 t_id, sub, stage, _ = task
                 today = today_jdate_str()
                 new_date, new_stage = next_review_date(stage, today)
-                
+
+                today_str = str(jdatetime.date.today())
+                await log_activity(chat_id, today_str)
                 # score
                 await update_score(chat_id, 10) # 10 is the score for each review
                 
@@ -106,12 +104,11 @@ async def handle_callback_query(callback_query):
                     await update_task_after_review(t_id, new_date, new_stage, "done")
                     await send_message(chat_id, f"✅ مرحله {new_stage} ثبت شد. (+10 امتیاز)")
                 
-                # بررسی اینکه آیا تمام کارهای امروز تمام شده؟
                 remaining_tasks = await get_tasks_for_date(today, chat_id)
                 if not remaining_tasks:
                     new_streak = await update_streak(chat_id, today)
                     await send_message(chat_id, f"🔥 فوق‌العاده است! تمام مرورهای امروز رو انجام دادی.\nزنجیره فعلی شما: *{new_streak} روز*")
-            
+ 
     # 3. Handle 'Delay' Action (Move to Tomorrow)
     elif action == "delay":
         task = await get_task_by_subject(subject, chat_id)
@@ -227,6 +224,9 @@ async def handle_update(update):
         else:
             msg = "🎓 *مباحث اتمام یافته:*\n" + "\n".join([f"✅ {s[0]}" for s in finished])
             await send_message(chat_id, msg)
+
+    elif text == "📈 نمودار پیشرفت":
+        await send_progress_chart(chat_id)
 
     elif text == "📦 بکاپ":
         if os.path.exists("tasks.db"):
