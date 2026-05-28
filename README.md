@@ -115,7 +115,7 @@ BALE_CHAT_ID = "YOUR_NUMERIC_CHAT_ID_HERE"
 
 
 
-### 3. Installation & Execution
+### 3. Installation & Execution (Manual)
 
 
 
