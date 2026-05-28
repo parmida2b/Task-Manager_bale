@@ -9,7 +9,7 @@ from app.database import (
     get_task_by_subject, update_task_after_review, deactivate_task,
     delete_task_by_subject, get_all_active_tasks, get_all_finished_tasks,
     reschedule_task_date, get_overdue_tasks,
-    update_score, update_streak, get_user_stats,
+    update_score, update_streak, get_user_stats,log_activity
 )
 from app.models import today_jdate_str, next_review_date, add_days_jdate_str
 from app.config import settings

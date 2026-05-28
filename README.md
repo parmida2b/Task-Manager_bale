@@ -105,16 +105,9 @@ Edit the `.env` file and enter your credentials:
 ```python
 
 
-
-
 BALE_BOT_TOKEN = "YOUR_BALE_BOT_TOKEN_HERE"
 
-
-
-
 BALE_CHAT_ID = "YOUR_NUMERIC_CHAT_ID_HERE"
-
-
 
 
 ```
@@ -129,43 +122,17 @@ BALE_CHAT_ID = "YOUR_NUMERIC_CHAT_ID_HERE"
 
 ```bash
 
-
-
-
 # Create a virtual environment
-
-
-
-
 python -m venv venv
-
-
-
-
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-
+source venv/bin/activate  # On Windows:venv\Scripts\activate
 
 
 # Install dependencies
-
-
-
-
 pip install -r requirements.txt
 
 
-
-
 # Run the bot
-
-
-
-
 python bot_polling.py
-
-
-
 
 ```
 
