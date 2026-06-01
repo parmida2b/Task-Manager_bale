@@ -75,7 +75,7 @@ async def add_task(subject: str, user_id: str, next_review: str, priority: int =
 async def get_tasks_for_date(date_str, chat_id):
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute(
-            "SELECT id, subject, stage, priority FROM tasks WHERE next_review = ? AND user_id = ? AND is_active = 1", 
+            "SELECT id, subject, stage, priority FROM tasks WHERE next_review = ? AND user_id = ? AND is_active = 1 ORDER BY priority ASC",
             (date_str, str(chat_id))
         ) as cursor:
             return await cursor.fetchall()

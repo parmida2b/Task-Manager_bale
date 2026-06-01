@@ -28,7 +28,7 @@ MAIN_MENU = {
         [{"text": "➕ ثبت مبحث جدید"}, {"text": "⏰ تعویق سریع"}],
         [{"text": "📚 لیست کلی"}, {"text": "🎓 لیست اتمام یافته"}],
         [{"text": "🗑 حذف مبحث"},{"text": "📈 نمودار پیشرفت"}],
-        [{"text": "📦 بکاپ"}]
+        [{"text": "🏆 امتیاز من"}, {"text": "📦 بکاپ"}]
     ],
     "resize_keyboard": True
 }
@@ -227,6 +227,10 @@ async def handle_update(update):
 
     elif text == "📈 نمودار پیشرفت":
         await send_progress_chart(chat_id)
+
+    elif text == "🏆 امتیاز من":
+        score, _, _ = await get_user_stats(chat_id)
+        await send_message(chat_id, f"🏆 *امتیاز کل شما:* {score}")
 
     elif text == "📦 بکاپ":
         if os.path.exists("tasks.db"):
