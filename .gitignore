@@ -3,5 +3,7 @@ __pycache__/
 *.db
 venv/
 .DS_Store
+bot_heartbeat
 app/main.py
 set_webhook_prod.py
+test_bale.py

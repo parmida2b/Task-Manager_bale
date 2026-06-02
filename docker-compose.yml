@@ -9,8 +9,18 @@ services:
       - .env
     volumes:
       - ./tasks.db:/app/tasks.db
-
     environment:
       - TZ=Asia/Tehran
       - PYTHONUNBUFFERED=1
-
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import pathlib,time,sys; p=pathlib.Path('/tmp/bot_heartbeat'); sys.exit(0 if p.exists() and time.time()-p.stat().st_mtime<180 else 1)",
+        ]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 45s
